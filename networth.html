@@ -1384,6 +1384,9 @@
                         aria-label="Hide amounts for privacy"></button>
                     <button id="loadBtn" class="btn-action btn-secondary" onclick="loadSaved()" style="display:none;">Load Saved</button>
                     <button class="btn-action" onclick="saveData()">Save Scenario</button>
+                    <button class="btn-action btn-secondary" onclick="exportData()" title="Download all WealthFlow data as a JSON file">Export</button>
+                    <button class="btn-action btn-secondary" onclick="document.getElementById('importFileInput').click()" title="Restore WealthFlow data from an exported JSON file">Import</button>
+                    <input type="file" id="importFileInput" accept=".json,application/json" style="display:none" onchange="importData(event)">
                 </div>
             </div>
 
@@ -3152,6 +3155,73 @@
                 applyState({ cars: [], gold: [], funds: [], stocks: [], estates: [], cash: [], liabilities: [] });
                 calculateNetWorth();
                 toast('All entries cleared.', 'info');
+            }
+        }
+
+
+        /* --------------------------- export / import --------------------------- */
+        // Data lives in this browser's localStorage, so it does not follow you
+        // to another laptop. Export downloads ALL WealthFlow data (Compounder
+        // + Net Worth Tracker, history & rates) as one friendly JSON file;
+        // Import on the other laptop restores it all. Keep the file in
+        // iCloud Drive / Google Drive so both laptops can reach it.
+
+        function persistCurrentStateForExport() {
+            try {
+                if (typeof collectState === 'function') localStorage.setItem(saveKey, JSON.stringify(collectState()));
+            } catch (e) { }
+            try {
+                if (typeof collectCurrentState === 'function') localStorage.setItem(saveKey, JSON.stringify(collectCurrentState()));
+            } catch (e) { }
+            try {
+                if (typeof autoSaveCurrentState === 'function') autoSaveCurrentState();
+            } catch (e) { }
+        }
+
+        function exportData() {
+            persistCurrentStateForExport();
+            const data = {};
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && k.startsWith('wealth_')) {
+                        const raw = localStorage.getItem(k);
+                        try { data[k] = JSON.parse(raw); } catch (e) { data[k] = raw; }
+                    }
+                }
+            } catch (e) { }
+            if (!Object.keys(data).length) { toast('Nothing to export yet — add some data first.'); return; }
+            const payload = { app: 'WealthFlowCompounder', version: 1, exportedAt: new Date().toISOString(), data };
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'wealthflow-export-' + new Date().toISOString().slice(0, 10) + '.json';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            toast('Exported — open this file with Import on your other laptop.', 'success');
+        }
+
+        async function importData(event) {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            try {
+                const payload = JSON.parse(await file.text());
+                const data = (payload && payload.data) ? payload.data : payload;
+                if (!data || typeof data !== 'object') throw new Error('bad format');
+                const keys = Object.keys(data).filter(k => k.startsWith('wealth_'));
+                if (!keys.length) throw new Error('no WealthFlow data found');
+                if (!(await customConfirm('Import will REPLACE the WealthFlow data saved in this browser with the file\u2019s data (' + keys.length + ' items, exported ' + ((payload && payload.exportedAt) || 'unknown date') + '). Continue?'))) return;
+                keys.forEach(k => {
+                    const v = data[k];
+                    try { localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) { }
+                });
+                toast('Import complete — reloading with your data\u2026', 'success');
+                setTimeout(() => location.reload(), 700);
+            } catch (e) {
+                toast('Import failed — that is not a valid WealthFlow export file.');
             }
         }
 
